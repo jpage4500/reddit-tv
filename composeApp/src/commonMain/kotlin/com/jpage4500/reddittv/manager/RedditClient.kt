@@ -116,6 +116,17 @@ object RedditClient {
         } ?: error("no post in response")
     }.onFailure { log.e("getPost: $permalink: ${it.message}") }
 
+    /**
+     * [link] with a share link swapped for where it goes: reddit redirects "/r/x/s/<code>" to the
+     * post. the body isn't read — the url the redirects end on is the answer, whatever its status
+     */
+    suspend fun resolveLink(link: RedditLink): Result<RedditLink> = runCatching {
+        if (link !is RedditLink.Share) return@runCatching link
+        val finalUrl = httpClient.prepareGet(link.url) { sessionHeaders(link.url) }.execute { it.call.request.url.toString() }
+        log.d("resolveLink: ${link.url} → $finalUrl")
+        RedditLink.parse(finalUrl)?.takeIf { it !is RedditLink.Share } ?: error("not a post: $finalUrl")
+    }.onFailure { log.e("resolveLink: $link: ${it.message}") }
+
     /** what kinds of media [posts] have, for the log: {Video=3, Image=12, …} */
     private fun mediaSummary(posts: List<Post>): Map<String?, Int> =
         posts.groupingBy { it.media::class.simpleName }.eachCount()

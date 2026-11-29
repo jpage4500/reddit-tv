@@ -43,11 +43,11 @@ import com.jpage4500.reddittv.data.Comment
 import com.jpage4500.reddittv.data.Post
 import com.jpage4500.reddittv.data.PostMedia
 import com.jpage4500.reddittv.manager.RedditClient
+import com.jpage4500.reddittv.manager.openLink
 import com.jpage4500.reddittv.ui.components.*
 import com.jpage4500.reddittv.ui.theme.Colors
 import com.jpage4500.reddittv.ui.theme.LocalRedditType
 import com.jpage4500.reddittv.ui.theme.changeTextSize
-import com.jpage4500.reddittv.util.PlatformUtils
 import com.jpage4500.reddittv.util.Utils
 import com.jpage4500.reddittv.util.RedditFormat
 import com.jpage4500.reddittv.util.SettingsManager
@@ -77,11 +77,13 @@ fun PostScreen(
     onPostChanged: (Post) -> Unit,
     onBack: () -> Unit,
     join: JoinState?,
+    // the comments, when [initial] was just loaded with them (a reddit link): not asked for again
+    preloaded: List<Comment>? = null,
 ) {
     val type = LocalRedditType.current
     val scope = rememberCoroutineScope()
     var post by remember(initial.id) { mutableStateOf(initial) }
-    var comments by remember(initial.id) { mutableStateOf<List<Comment>?>(null) }
+    var comments by remember(initial.id) { mutableStateOf(preloaded) }
     var error by remember(initial.id) { mutableStateOf<String?>(null) }
     val guides = remember(comments) { comments?.let(::commentGuides).orEmpty() }
     var galleryIndex by remember(initial.id) { mutableStateOf(0) }
@@ -96,6 +98,7 @@ fun PostScreen(
     BackPress(onBack)
 
     LaunchedEffect(initial.id) {
+        if (preloaded != null) return@LaunchedEffect
         RedditClient.getPost(initial.permalink)
             .onSuccess {
                 post = it.post
@@ -189,7 +192,7 @@ fun PostScreen(
         when (post.media) {
             is PostMedia.Video -> videoControl.togglePlay()
             is PostMedia.Image, is PostMedia.Gallery -> isImageFullScreen = true
-            is PostMedia.Link -> PlatformUtils.openUrl(post.url)
+            is PostMedia.Link -> openLink(post.url)
             PostMedia.None -> {}
         }
     }
@@ -332,7 +335,7 @@ fun PostScreen(
                     ActionChip("▼", selected = post.likes == false) { vote(up = false) }
                     ActionChip("A−") { changeTextSize(bigger = false) }
                     ActionChip("A+") { changeTextSize(bigger = true) }
-                    if (post.media is PostMedia.Link) ActionChip(stringResource(Res.string.open_link)) { PlatformUtils.openUrl(post.url) }
+                    if (post.media is PostMedia.Link) ActionChip(stringResource(Res.string.open_link)) { openLink(post.url) }
                     Spacer(Modifier.weight(1f))
                     if (post.numComments != Post.UNKNOWN_COUNT) {
                         Text(

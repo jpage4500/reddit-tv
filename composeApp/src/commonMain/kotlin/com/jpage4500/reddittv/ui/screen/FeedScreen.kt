@@ -43,6 +43,7 @@ import com.jpage4500.reddittv.ui.components.JoinButton
 import com.jpage4500.reddittv.ui.components.JoinState
 import com.jpage4500.reddittv.ui.components.PostCard
 import com.jpage4500.reddittv.ui.components.PostTile
+import com.jpage4500.reddittv.ui.components.NewPostsCard
 import com.jpage4500.reddittv.ui.components.focusRing
 import com.jpage4500.reddittv.ui.components.focusRingBorder
 import com.jpage4500.reddittv.ui.setting.SettingChoiceDialog
@@ -99,6 +100,7 @@ fun TvFeedScreen(
     val minColumns = gridColumns.coerceIn(GRID_COLUMN_CHOICES.first(), GRID_COLUMN_CHOICES.last())
     var columns by remember { mutableStateOf(minColumns) }
     val isFocusDriven = remember { Utils.isFocusDriven() }
+    val scope = rememberCoroutineScope()
 
     // page in more while there are still two rows to go
     val nearEnd by remember {
@@ -160,6 +162,9 @@ fun TvFeedScreen(
             }
         }
     }
+
+    // scrolled up into the new posts: they've been seen, the card goes
+    ClearNewOnScrollUp(state) { gridState.firstVisibleItemIndex }
 
     // an empty feed ("Nothing here") has no tiles: the keyboard/remote starts on the sort button,
     // where LEFT (TV) or the ☰ next to it (desktop) gets to the menu
@@ -316,6 +321,25 @@ fun TvFeedScreen(
         }
         }
 
+        // back after a while with new posts on top: "↑ 5 new posts" goes up to them
+        FeedNewPostsCard(
+            state = state,
+            takeFocus = isFocusDriven && !isMenuOpen,
+            onClick = {
+                state.clearNew()
+                focusIndex.value = 0
+                scope.launch {
+                    gridState.scrollToItem(0)
+                    if (isFocusDriven) {
+                        withFrameNanos { }
+                        runCatching { focusRequester.requestFocus() }
+                    }
+                }
+            },
+            onMoveAway = { runCatching { focusRequester.requestFocus() } },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+        )
+
         FeedStatus(state, Modifier.align(Alignment.Center))
 
         if (isSortOpen) FeedSortDialog(state.sort) { isSortOpen = false }
@@ -405,6 +429,8 @@ fun PhoneFeedScreen(
             }
         }
     }
+    // scrolled up into the new posts: they've been seen, the card goes
+    ClearNewOnScrollUp(state) { listState.firstVisibleItemIndex }
     // an empty feed ("Nothing here") has no posts to start on: start on ☰
     val menuFocusRequester = remember { FocusRequester() }
     val isEmpty = !hasPosts && state.isEnd
@@ -512,10 +538,70 @@ fun PhoneFeedScreen(
                     }
                 }
                 FeedStatus(state, Modifier.align(Alignment.Center))
+                // back after a while with new posts on top: "↑ 5 new posts" goes up to them
+                FeedNewPostsCard(
+                    state = state,
+                    takeFocus = isFocusDriven && !drawerState.isOpen,
+                    onClick = {
+                        state.clearNew()
+                        focusIndex.value = 0
+                        scope.launch {
+                            listState.animateScrollToItem(0)
+                            if (isFocusDriven) {
+                                withFrameNanos { }
+                                runCatching { focusRequester.requestFocus() }
+                            }
+                        }
+                    },
+                    onMoveAway = { runCatching { focusRequester.requestFocus() } },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                )
             }
         }
     }
     if (isSortOpen) FeedSortDialog(state.sort) { isSortOpen = false }
+}
+
+/**
+ * the [NewPostsCard] while [FeedState.newCount] posts are waiting above, sliding up from the bottom.
+ * its own function: inside the phone's Column, the Column's AnimatedVisibility would be picked,
+ * which a Box can't use
+ */
+@Composable
+private fun FeedNewPostsCard(state: FeedState, takeFocus: Boolean, onClick: () -> Unit, onMoveAway: () -> Unit, modifier: Modifier) {
+    // the count it went with, so it doesn't read "0 new posts" on the way out
+    var count by remember { mutableStateOf(0) }
+    if (state.newCount > 0) count = state.newCount
+    AnimatedVisibility(
+        visible = state.newCount > 0,
+        modifier = modifier,
+        enter = slideInVertically { it } + fadeIn(),
+        exit = slideOutVertically { it } + fadeOut(),
+    ) {
+        NewPostsCard(
+            count = count,
+            takeFocus = takeFocus,
+            onClick = onClick,
+            onMoveAway = onMoveAway,
+            onDismiss = { state.clearNew() },
+        )
+    }
+}
+
+/**
+ * clears [FeedState.newCount] once the feed scrolls up into the new posts. [firstVisible] is the
+ * feed's first visible item. only a move up counts: coming back from a post, the position reads 0
+ * until the feed has been laid out and found its place below the new posts
+ */
+@Composable
+private fun ClearNewOnScrollUp(state: FeedState, firstVisible: () -> Int) {
+    LaunchedEffect(state) {
+        var last = firstVisible()
+        snapshotFlow(firstVisible).collect { index ->
+            if (index < last && index < state.newCount) state.clearNew()
+            last = index
+        }
+    }
 }
 
 /** pick how feeds are sorted (the same choice as in settings); the feed reloads as it changes */

@@ -49,6 +49,9 @@ class FeedState(
     // bumped each time a [refresh] replaces the posts: the screens go back to the top
     var refreshCount by mutableStateOf(0)
         private set
+    // posts [checkForNew] put above the ones showing, not yet scrolled up to: the "new posts" card
+    var newCount by mutableStateOf(0)
+        private set
     // when the first page last arrived. see [isStale]
     private var loadedAtMs = 0L
 
@@ -74,6 +77,38 @@ class FeedState(
         }
     }
 
+    /**
+     * back in the app after a while (if [isStale]): fetch the first page again and put the posts
+     * not seen yet on top, leaving the ones showing — and the place in them — as they are.
+     * [newCount] counts them for the "new posts" card
+     */
+    fun checkForNew() {
+        if (posts.isEmpty() || isLoading || !isStale()) return
+        isLoading = true
+        error = null
+        job = scope.launch {
+            RedditClient.getFeed(feed, sort, null, TOP_RANGES.first())
+                .onSuccess { page ->
+                    loadedAtMs = DateUtils.nowMs()
+                    val ids = loaded.mapTo(HashSet()) { it.id }
+                    val added = page.posts.filter { it.id !in ids }
+                    loaded.addAll(0, added)
+                    val shown = added.filter { isShown(it) }
+                    posts.addAll(0, shown)
+                    newCount += shown.size
+                    log.d("checkForNew: ${feed.path}: +${added.size}, shown:${shown.size}, total:${posts.size}")
+                }
+                // nothing new to show is all a failure means here: the posts showing stay put
+                .onFailure { log.e("checkForNew: ${feed.path}: ${it.message}") }
+            isLoading = false
+        }
+    }
+
+    /** the new posts have been scrolled up to (or passed over): the card goes */
+    fun clearNew() {
+        newCount = 0
+    }
+
     /** the first page arrived more than [maxAgeMs] ago */
     fun isStale(maxAgeMs: Long = STALE_MS): Boolean =
         loadedAtMs > 0 && DateUtils.nowMs() - loadedAtMs > maxAgeMs
@@ -86,6 +121,7 @@ class FeedState(
         isEnd = false
         isStalled = false
         isMostlyText = false
+        newCount = 0
     }
 
     /** the user asked for more (the "Load more" button): resumes paging after [isStalled] */
@@ -230,7 +266,7 @@ class FeedState(
         const val MIN_MEDIA_SHARE = 0.25
         // top's time ranges, paged in turn as each runs out
         val TOP_RANGES = listOf("day", "week", "month", "year", "all")
-        // coming back to the app after this long, the feed loads again (see RootScreen)
+        // coming back to the app after this long, the feed checks for new posts (see RootScreen)
         const val STALE_MS = 15L * 60L * 1000L
     }
 }

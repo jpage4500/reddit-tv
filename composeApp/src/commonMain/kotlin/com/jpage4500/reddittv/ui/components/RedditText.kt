@@ -8,7 +8,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import com.jpage4500.reddittv.ui.theme.Colors
-import com.jpage4500.reddittv.util.PlatformUtils
+import com.jpage4500.reddittv.manager.openLink
 
 /**
  * a post's text or a comment's body — reddit markdown — with its links shown as links: a
@@ -53,7 +53,7 @@ fun redditLinks(text: String): AnnotatedString = buildAnnotatedString {
             url = bare
         }
         append(text.substring(index, match.range.first))
-        withLink(LinkAnnotation.Clickable(tag = url, styles = LINK_STYLES) { PlatformUtils.openUrl(url) }) {
+        withLink(LinkAnnotation.Clickable(tag = url, styles = LINK_STYLES) { openLink(url) }) {
             append(label)
         }
         index = end

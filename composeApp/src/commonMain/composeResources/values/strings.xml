@@ -96,6 +96,7 @@
     <string name="leave_message">Its posts will stop showing on your home feed, and it comes off your communities in the menu.</string>
     <string name="leave">Leave</string>
     <string name="post_join_failed">Couldn't join r/%1$s</string>
+    <string name="link_open_failed">Couldn't open that reddit link</string>
     <string name="post_leave_failed">Couldn't leave r/%1$s</string>
     <string name="post_sign_in_to_join">Sign in to join r/%1$s</string>
     <!-- search -->
@@ -125,6 +126,10 @@
     <string name="badge_nsfw">NSFW</string>
     <string name="badge_spoiler">SPOILER</string>
     <string name="badge_gif">GIF</string>
+    <plurals name="feed_new_posts">
+        <item quantity="one">↑  %1$d new post</item>
+        <item quantity="other">↑  %1$d new posts</item>
+    </plurals>
     <plurals name="comments_count">
         <item quantity="one">%1$s comment</item>
         <item quantity="other">%1$s comments</item>

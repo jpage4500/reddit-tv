@@ -19,7 +19,7 @@ private val log = LoggerConfig.createLogger("AppLifecycle")
  *
  * **[onForeground] is the refresh trigger too.** Coming back is exactly when what's on screen is
  * most likely to be stale, so [UpdateManager] checks for a new version if a day has passed, and
- * [AppEvents.foreground] has the feed load again if it's been a while.
+ * [AppEvents.foreground] has the feed check for new posts if it's been a while.
  *
  * desktop calls neither one, which leaves it in the state it starts in: a desktop window is either
  * open or the process is gone, and there's no OS restriction to work around.

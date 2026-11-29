@@ -118,3 +118,7 @@ Desktop: release builds skip the signed macOS DMG for now (notarizing fails)
 Feed: coming back to the app after 15+ minutes loads the feed again
 Feed: picking the feed that's already showing in the menu reloads it
 Phone: pull down at the top of the feed to refresh it
+11/29
+Feed: back after 15+ min, new posts go on top with a card to scroll up
+Post: a link to a reddit post or community opens in the app, not the browser
+Android: reddit links can be opened with, or shared to, the app
