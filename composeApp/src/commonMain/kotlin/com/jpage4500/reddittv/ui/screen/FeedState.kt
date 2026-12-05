@@ -185,7 +185,12 @@ class FeedState(
                         isRefreshing = false
                         return@launch
                     }
-                    error = it.message ?: getString(Res.string.feed_load_failed, feed.label.ifEmpty { getString(Res.string.feed_home) })
+                    error = when {
+                        // a search's "HTTP 403" says nothing: signed out there's no way to search at all
+                        feed.isSearch && !RedditClient.isSignedIn -> getString(Res.string.feed_search_needs_sign_in, feed.subredditName ?: "")
+                        feed.isSearch -> getString(Res.string.feed_search_failed, feed.subredditName ?: "")
+                        else -> it.message ?: getString(Res.string.feed_load_failed, feed.label.ifEmpty { getString(Res.string.feed_home) })
+                    }
                 }
             isLoading = false
             isRefreshing = false

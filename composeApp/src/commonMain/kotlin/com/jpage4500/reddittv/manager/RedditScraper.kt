@@ -21,6 +21,12 @@ object RedditScraper {
     /** a feed page: [pathAndQuery] is the listing's path (no .json) plus its query */
     suspend fun listing(pathAndQuery: String): String? = scrape("$OLD_BASE$pathAndQuery", LISTING_JS)
 
+    /**
+     * a community's search results: [pathAndQuery] is "/r/<name>/search/?q=…". old reddit lists them
+     * as search results rather than a feed's things, with less on each (no votes, no media detail)
+     */
+    suspend fun search(pathAndQuery: String): String? = scrape("$OLD_BASE$pathAndQuery", SEARCH_JS)
+
     /** a post and its comments: [permalink] without .json */
     suspend fun post(permalink: String, limit: Int): String? =
         scrape("$OLD_BASE${permalink.trimEnd('/')}/?limit=$limit", POST_JS)
@@ -179,6 +185,78 @@ object RedditScraper {
             children.push(RTV.post(t));
           }
           var next = document.querySelector('.nav-buttons .next-button a');
+          var after = null;
+          if (next) {
+            var m = /[?&]after=([^&]+)/.exec(next.getAttribute('href') || '');
+            if (m) after = decodeURIComponent(m[1]);
+          }
+          return JSON.stringify({ kind: 'Listing', data: { after: after, children: children } });
+        })()
+    """
+
+    // a search results page → the same Listing as a feed's. a result has a title, a meta line (score,
+    // comments, time, author, community), the link for a link post and the text of a text post
+    private const val SEARCH_JS = """
+        (function () {
+          if (!RTV.ready()) return null;
+          var results = document.querySelectorAll('div.search-result-link');
+          if (!results.length) {
+            if (document.readyState != 'complete') return null;
+            // no matches is an empty listing; anything else (a login page) isn't a search page
+            var isSearch = location.pathname.indexOf('/search') >= 0 && document.querySelector('.content form#search, .search-result-listing, .searchfacets, .content .error');
+            return isSearch ? JSON.stringify({ kind: 'Listing', data: { after: null, children: [] } }) : '';
+          }
+          function count(el) { return el ? (parseInt(RTV.text(el).replace(/[^0-9]/g, '')) || 0) : 0; }
+          var children = [];
+          for (var i = 0; i < results.length; i++) {
+            var r = results[i];
+            try {
+              var fullname = r.getAttribute('data-fullname') || '';
+              if (fullname.indexOf('t3_') != 0) continue;
+              var titleA = r.querySelector('a.search-title');
+              var permalink = (titleA ? titleA.getAttribute('href') || '' : '').replace(/^https?:\/\/[^\/]+/, '');
+              var sub = r.querySelector('a.search-subreddit-link');
+              var author = r.querySelector('.search-author .author');
+              var time = r.querySelector('.search-time time');
+              var link = r.querySelector('.search-result-footer a.search-link');
+              var md = r.querySelector('.search-result-body .md');
+              var thumb = r.querySelector('a.thumbnail img');
+              var flair = r.querySelector('.linkflairlabel');
+              var thumbUrl = thumb ? RTV.abs(thumb.getAttribute('src')) : '';
+              var subName = sub ? RTV.text(sub).replace(/^\/?r\//, '') : '';
+              var url = link ? RTV.abs(link.getAttribute('href')) : 'https://www.reddit.com' + permalink;
+              var host = /^https?:\/\/([^\/]+)/.exec(url);
+              var data = {
+                id: fullname.replace('t3_', ''),
+                name: fullname,
+                title: RTV.text(titleA),
+                author: author ? RTV.text(author) : '[deleted]',
+                subreddit: subName,
+                score: count(r.querySelector('.search-score')),
+                num_comments: count(r.querySelector('a.search-comments')),
+                created_utc: time ? Date.parse(time.getAttribute('datetime')) / 1000 : 0,
+                permalink: permalink,
+                url: url,
+                domain: link && host ? host[1] : 'self.' + subName,
+                selftext: RTV.text(md),
+                is_self: !link,
+                over_18: !!r.querySelector('.nsfw-stamp'),
+                spoiler: !!r.querySelector('.spoiler-stamp'),
+                stickied: false,
+                link_flair_text: flair ? RTV.text(flair) : null,
+                thumbnail: thumbUrl,
+                likes: null
+              };
+              if (thumbUrl) data.preview = { images: [{ source: { url: thumbUrl, width: 0, height: 0 }, resolutions: [] }] };
+              var vp = RTV.path(url);
+              if (vp.indexOf('https://v.redd.it/') == 0) {
+                var vid = vp.substring('https://v.redd.it/'.length).split('/')[0];
+                if (vid) data.secure_media = { reddit_video: { hls_url: 'https://v.redd.it/' + vid + '/HLSPlaylist.m3u8', fallback_url: null, width: 0, height: 0, duration: 0 } };
+              }
+              children.push({ kind: 't3', data: data });
+            } catch (e) {}
+          }
+          var next = document.querySelector('.nav-buttons a[rel~="next"], .nextprev a[rel~="next"]');
           var after = null;
           if (next) {
             var m = /[?&]after=([^&]+)/.exec(next.getAttribute('href') || '');

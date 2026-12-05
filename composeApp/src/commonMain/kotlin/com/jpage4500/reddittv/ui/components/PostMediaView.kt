@@ -70,7 +70,7 @@ fun PostThumbnail(
             if (hide) Badge(stringResource(if (post.isNsfw) Res.string.badge_nsfw else Res.string.badge_spoiler), Modifier.align(Alignment.Center), Colors.Nsfw)
         } else if (media is PostMedia.None && post.selfText.isNotBlank()) {
             Text(
-                text = RedditFormat.oneLine(post.selfText),
+                text = remember(post.selfText) { RedditFormat.oneLine(post.selfText) },
                 color = textColor,
                 fontSize = textSize.sp,
                 lineHeight = (textSize * 1.3f).sp,

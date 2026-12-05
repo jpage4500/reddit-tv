@@ -66,13 +66,25 @@ object RedditClient {
     val isSignedIn: Boolean
         get() = WebSession.isSignedIn(SignInSite.REDDIT)
 
-    /** a page of [feed], newest page after [after]; [topRange] is top's time range ("day", "week", …) */
+    /**
+     * a page of [feed], newest page after [after]; [topRange] is top's time range ("day", "week", …).
+     * a search feed ([Feed.query]) is reddit's search of that community, by relevance, and ignores both
+     */
     suspend fun getFeed(feed: Feed, sort: FeedSort, after: String? = null, topRange: String = "day"): Result<Listing> = runCatching {
         // hot is a listing's default order: the bare listing answers where /hot.json is turned away
-        val path = if (sort == FeedSort.HOT) feed.path else "${feed.path}/${sort.path}"
+        val path = when {
+            feed.isSearch -> "${feed.path}/search"
+            sort == FeedSort.HOT -> feed.path
+            else -> "${feed.path}/${sort.path}"
+        }
         val query = buildString {
             append("?raw_json=1&limit=$PAGE_SIZE")
-            if (sort == FeedSort.TOP) append("&t=").append(topRange)
+            if (feed.query != null) {
+                append("&q=").append(feed.query.trim().encodeURLQueryComponent())
+                append("&restrict_sr=on&sort=relevance&t=all")
+            } else if (sort == FeedSort.TOP) {
+                append("&t=").append(topRange)
+            }
             if (after != null) append("&after=").append(after)
         }
         // home + hot is the bare root: "/.json"
@@ -81,6 +93,17 @@ object RedditClient {
             RedditParser.parseListing(get("$BASE$jsonPath$query"))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            // a search has no RSS (reddit answers "Not Found"): old reddit's results page, signed
+            // in, is all there is
+            if (feed.isSearch) {
+                if (!isSignedIn || !RedditScraper.isSupported) throw e
+                log.w("getFeed: ${feed.path}: search: ${e.message}, scraping")
+                val scraped = RedditScraper.search("$path/$query") ?: throw e
+                if (scraped.isEmpty()) throw e
+                val listing = RedditParser.parseListing(scraped)
+                log.d("getFeed: scraped search ${mediaSummary(listing.posts)}")
+                return@runCatching listing.copy(posts = withMedia(listing.posts))
+            }
             if (isSignedIn && RedditScraper.isSupported) {
                 log.w("getFeed: ${feed.path}: ${e.message}, scraping")
                 RedditScraper.listing("$path/$query")?.takeIf { it.isNotEmpty() }?.let { scraped ->

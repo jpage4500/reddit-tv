@@ -21,6 +21,10 @@ class Colors {
         val Accent = Color(0xFFFFB84D)          // upvote / selected / focus accent
         val Downvote = Color(0xFF8AB4FF)
         val Link = Color(0xFF8AB4FF)            // a link in a post's text or a comment
+        val QuoteBar = Color(0xFF3A3F47)        // beside a "> quote" in a post's text or a comment
+        val CodeBackground = Color(0xFF1C1F24)  // behind `code` in a post's text or a comment
+        val Spoiler = Color(0xFF3A3F47)         // a >!spoiler!<'s box (its text, too, until tapped)
+        val TableBorder = Color(0xFF2C3037)     // a markdown table's lines
         val VideoProgress = Color(0xFFFF5A36)
         val Text = Color(0xFFF4F5F7)
         val TextDim = Color(0xFFAEB4BF)

@@ -118,6 +118,14 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
     // a reddit link is being read before it opens
     var isLinkLoading by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    // a community's search: [searchIn] while the search screen is up for it, [searchFeed] for its
+    // results — a feed of their own over the community's, which keeps its place underneath
+    var searchIn by remember { mutableStateOf<String?>(null) }
+    var searchFeed by remember { mutableStateOf<Feed?>(null) }
+    val searchState = key(searchFeed, sessionVersion) { searchFeed?.let { rememberFeedState(it, FeedSort.HOT) } }
+    val searchGridState = key(searchFeed, sessionVersion) { rememberLazyGridState() }
+    val searchListState = key(searchFeed, sessionVersion) { rememberLazyListState() }
+    val searchFocusIndex = key(searchFeed, sessionVersion) { remember { mutableStateOf(0) } }
     // the post whose options are open (long press on a tile or card)
     var optionsPost by remember { mutableStateOf<Post?>(null) }
     // the community a join/leave is on its way to reddit for
@@ -133,6 +141,14 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             focusIndex.value = 0
             gridState.requestScrollToItem(0)
             listState.requestScrollToItem(0)
+        }
+    }
+    LaunchedEffect(searchState) {
+        val state = searchState ?: return@LaunchedEffect
+        snapshotFlow { state.refreshCount }.drop(1).collect {
+            searchFocusIndex.value = 0
+            searchGridState.requestScrollToItem(0)
+            searchListState.requestScrollToItem(0)
         }
     }
     // back in the app after a while: new posts go in above the ones showing, which stay where they
@@ -151,6 +167,9 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
     }
 
     fun openFeed(newFeed: Feed) {
+        // out of a community's search, back to (or on from) the community
+        searchIn = null
+        searchFeed = null
         // picking the feed that's already showing loads it again
         if (newFeed == feed) {
             feedState.refresh()
@@ -178,6 +197,8 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             is RedditLink.Community -> {
                 postStack = emptyList()
                 showSearch = false
+                searchIn = null
+                searchFeed = null
                 if (resolved.feed != feed) openFeed(resolved.feed)
             }
             is RedditLink.Post -> RedditClient.getPost(resolved.permalink)
@@ -273,7 +294,10 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
                 initial = post,
                 isTv = isTv,
                 wide = wide,
-                onPostChanged = { feedState.updatePost(it) },
+                onPostChanged = {
+                    feedState.updatePost(it)
+                    searchState?.updatePost(it)
+                },
                 onBack = { postStack = postStack.dropLast(1) },
                 join = if (user == null) null else joinState(post.subreddit),
                 preloaded = opened.comments,
@@ -288,34 +312,62 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             },
             onBack = { showSearch = false },
         )
-    } else if (wide) {
-        TvFeedScreen(
+    } else if (searchIn != null) {
+        val community = searchIn ?: ""
+        SearchScreen(
             isTv = isTv,
-            state = feedState,
-            gridState = gridState,
-            focusIndex = focusIndex,
-            sidebar = sidebar,
-            onOpen = { i, p ->
-                // a mouse click doesn't move the focus: remember the post to come back to
-                focusIndex.value = i
-                openPost(p)
+            community = community,
+            // searching again from the results starts from what they're for
+            initialQuery = searchFeed?.query ?: "",
+            onOpen = {
+                searchIn = null
+                searchFeed = it
             },
-            onLongPress = { optionsPost = it },
-            join = join,
+            onBack = { searchIn = null },
         )
     } else {
-        PhoneFeedScreen(
-            state = feedState,
-            listState = listState,
-            focusIndex = focusIndex,
-            sidebar = sidebar,
-            onOpen = { i, p ->
-                focusIndex.value = i
-                openPost(p)
-            },
-            onLongPress = { optionsPost = it },
-            join = join,
-        )
+        // a community's search results, or the feed
+        val shownState = searchState ?: feedState
+        val shownFocusIndex = if (searchState != null) searchFocusIndex else focusIndex
+        val community = feed.subredditName
+        val onSearch = community?.let { { searchIn = it } }
+        val onBack = if (searchState != null) ({ searchFeed = null }) else null
+        // keyed on the state: the results and the feed are screens of their own (focus, header)
+        key(shownState) {
+            if (wide) {
+                TvFeedScreen(
+                    isTv = isTv,
+                    state = shownState,
+                    gridState = if (searchState != null) searchGridState else gridState,
+                    focusIndex = shownFocusIndex,
+                    sidebar = sidebar,
+                    onOpen = { i, p ->
+                        // a mouse click doesn't move the focus: remember the post to come back to
+                        shownFocusIndex.value = i
+                        openPost(p)
+                    },
+                    onLongPress = { optionsPost = it },
+                    join = join,
+                    onSearch = onSearch,
+                    onBack = onBack,
+                )
+            } else {
+                PhoneFeedScreen(
+                    state = shownState,
+                    listState = if (searchState != null) searchListState else listState,
+                    focusIndex = shownFocusIndex,
+                    sidebar = sidebar,
+                    onOpen = { i, p ->
+                        shownFocusIndex.value = i
+                        openPost(p)
+                    },
+                    onLongPress = { optionsPost = it },
+                    join = join,
+                    onSearch = onSearch,
+                    onBack = onBack,
+                )
+            }
+        }
     }
 
     optionsPost?.let { p ->

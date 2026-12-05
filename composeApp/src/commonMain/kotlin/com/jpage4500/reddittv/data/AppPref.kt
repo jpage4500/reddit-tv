@@ -19,6 +19,7 @@ enum class AppPref(val key: String, val defaultValue: Any? = null) {
     LAST_FEED("last_feed"),                                             // path of the feed last viewed, ie: "/r/space" ("" = home)
     RECENT_SUBS("recent_subs"),                                         // JSON list of recently opened subreddits, newest first
     RECENT_SEARCHES("recent_searches"),                                 // JSON list of what was typed on the search screen, newest first
+    RECENT_POST_SEARCHES("recent_post_searches"),                       // JSON list of what was searched for in a community, newest first
     FLOATING_VIDEO_POS("floating_video_pos"),                           // "x,y": where the post's floating video was dragged to, 0..1 of the free space
 
     // -------------------------------------------------------------

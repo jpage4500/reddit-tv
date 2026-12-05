@@ -47,7 +47,6 @@ import com.jpage4500.reddittv.manager.openLink
 import com.jpage4500.reddittv.ui.components.*
 import com.jpage4500.reddittv.ui.theme.Colors
 import com.jpage4500.reddittv.ui.theme.LocalRedditType
-import com.jpage4500.reddittv.ui.theme.changeTextSize
 import com.jpage4500.reddittv.util.Utils
 import com.jpage4500.reddittv.util.RedditFormat
 import com.jpage4500.reddittv.util.SettingsManager
@@ -94,6 +93,7 @@ fun PostScreen(
     val mediaFocus = remember { FocusRequester() }
     val actionsFocus = remember { FocusRequester() }
     val readingFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
 
     BackPress(onBack)
 
@@ -151,6 +151,12 @@ fun PostScreen(
         scroller.stop()
         runCatching { actionsFocus.requestFocus() }
     }
+    // the header's ⋮, from the top of the post
+    fun focusMore() {
+        scroller.stop()
+        runCatching { moreFocus.requestFocus() }
+        scope.launch { listState.animateScrollToItem(0) }
+    }
     fun scrollPage(down: Boolean) {
         runCatching { readingFocus.requestFocus() }
         val info = listState.layoutInfo
@@ -161,12 +167,14 @@ fun PostScreen(
     fun moveDown() {
         if (!isBelowActions && isFullyVisible("actions")) focusActions() else scrollPage(down = true)
     }
-    // UP while reading: stop on the action row, then on the media once its top shows
+    // UP while reading: stop on the action row, then on the media once its top shows — or with no
+    // media, on the header's ⋮ at the top
     fun moveUp() {
         when {
             isBelowActions && isFullyVisible("actions") -> focusActions()
             !isBelowActions && hasMedia && isTopVisible("media") -> focusMedia()
             !isBelowActions && hasMedia && !listState.canScrollBackward -> focusMedia()
+            !isBelowActions && !hasMedia && !listState.canScrollBackward -> focusMore()
             else -> scrollPage(down = false)
         }
     }
@@ -236,7 +244,14 @@ fun PostScreen(
             verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 6.dp),
         ) {
             item(key = "header") {
-                PostHeader(post, join, Modifier.padding(horizontal = edgePad))
+                PostHeader(
+                    post = post,
+                    join = join,
+                    moreFocus = moreFocus,
+                    // DOWN from the ⋮ goes back into the post
+                    onDown = { runCatching { firstFocus.requestFocus() } },
+                    modifier = Modifier.padding(horizontal = edgePad),
+                )
             }
 
             if (hasMedia) {
@@ -260,9 +275,10 @@ fun PostScreen(
                                         moveDown()
                                         return@onPreviewKeyEvent true
                                     }
-                                    // the title above it
+                                    // the title above it, then the header's ⋮
                                     Key.DirectionUp -> {
-                                        scope.launch { listState.animateScrollToItem(0) }
+                                        if (listState.canScrollBackward) scope.launch { listState.animateScrollToItem(0) }
+                                        else focusMore()
                                         return@onPreviewKeyEvent true
                                     }
                                     else -> {}
@@ -333,8 +349,6 @@ fun PostScreen(
                 ) {
                     ActionChip(if (post.score == Post.UNKNOWN_COUNT) "▲" else "▲ " + RedditFormat.count(post.score), selected = post.likes == true, modifier = Modifier.focusRequester(actionsFocus)) { vote(up = true) }
                     ActionChip("▼", selected = post.likes == false) { vote(up = false) }
-                    ActionChip("A−") { changeTextSize(bigger = false) }
-                    ActionChip("A+") { changeTextSize(bigger = true) }
                     if (post.media is PostMedia.Link) ActionChip(stringResource(Res.string.open_link)) { openLink(post.url) }
                     Spacer(Modifier.weight(1f))
                     if (post.numComments != Post.UNKNOWN_COUNT) {
@@ -614,11 +628,12 @@ private fun lerp(start: Float, stop: Float, fraction: Float) = start + (stop - s
 
 /**
  * the top of a post: the subreddit's first letter in a circle, "r/sub · u/author · age · flair"
- * and the community's Join button on one line, then the whole title below at full width
+ * and a ⋮ menu (Join / Leave, the text size) on one line, then the whole title below at full width
  */
 @Composable
-private fun PostHeader(post: Post, join: JoinState?, modifier: Modifier) {
+private fun PostHeader(post: Post, join: JoinState?, moreFocus: FocusRequester, onDown: () -> Unit, modifier: Modifier) {
     val type = LocalRedditType.current
+    var isMoreOpen by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -644,7 +659,21 @@ private fun PostHeader(post: Post, join: JoinState?, modifier: Modifier) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (join != null) JoinButton(join)
+            Box {
+                MoreButton(
+                    onClick = { isMoreOpen = true },
+                    modifier = Modifier.focusRequester(moreFocus).onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                            onDown()
+                            true
+                        } else false
+                    },
+                )
+                MoreMenu(isMoreOpen, onDismiss = { isMoreOpen = false }) { first ->
+                    TextSizeMenuItems(first)
+                    if (join != null) JoinMenuItem(join, post.subreddit, onDismiss = { isMoreOpen = false })
+                }
+            }
         }
         // the whole title, full width so it lines up with the post's text below
         Text(
