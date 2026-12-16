@@ -75,10 +75,11 @@ private sealed class SearchItem {
     data class Message(val text: String) : SearchItem()
     data class Community(val sub: Subreddit) : SearchItem()
     data class GoTo(val name: String) : SearchItem()
+    data class SearchPosts(val community: String, val query: String) : SearchItem()
     data class RecentQuery(val text: String) : SearchItem()
     data object ClearRecent : SearchItem()
 
-    val isRow: Boolean get() = this is Community || this is GoTo || this is RecentQuery || this is ClearRecent
+    val isRow: Boolean get() = this is Community || this is GoTo || this is SearchPosts || this is RecentQuery || this is ClearRecent
 }
 
 /** the TV keyboard's bottom row; [span] is its width in letter keys */
@@ -97,26 +98,34 @@ private enum class SpecialKey(val span: Int) {
  * on a TV there's no system keyboard (Fire TV's covers the whole screen and the results with it):
  * a letter grid sits left of the results instead. RIGHT off the grid goes to the top result, LEFT
  * off a result back to the key it came from. BACK returns to the feed
+ *
+ * with a [community] it searches that community's posts instead: what's typed is a "Search r/… for"
+ * row (no matches as it's typed), which opens a search feed. its recent searches are its own, and
+ * picking one searches again. [initialQuery] is what the field starts with
  */
 @Composable
 fun SearchScreen(
     isTv: Boolean,
     onOpen: (Feed) -> Unit,
     onBack: () -> Unit,
+    community: String? = null,
+    initialQuery: String = "",
 ) {
-    var query by remember { mutableStateOf("") }
-    // what was typed, newest first: a search is kept once a community is opened from it
-    var recents by remember { mutableStateOf(loadRecents()) }
+    var query by remember { mutableStateOf(initialQuery) }
+    val recentsPref = if (community != null) AppPref.RECENT_POST_SEARCHES else AppPref.RECENT_SEARCHES
+    // what was typed, newest first: a search is kept once a community (or a search feed) is opened from it
+    var recents by remember { mutableStateOf(loadRecents(recentsPref)) }
     var results by remember { mutableStateOf<List<Subreddit>>(emptyList()) }
     // the query [results] are for, so a stale list isn't shown as "no matches"
     var resultsFor by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     // reddit refused the search (signed out it refuses most networks)
     var isSearchFailed by remember { mutableStateOf(false) }
-    val trimmed = query.trim().removePrefix("/").removePrefix("r/")
+    val trimmed = if (community != null) query.trim() else query.trim().removePrefix("/").removePrefix("r/")
 
     LaunchedEffect(trimmed) {
-        if (trimmed.isEmpty()) {
+        // a community's search has nothing to look up as it's typed
+        if (trimmed.isEmpty() || community != null) {
             results = emptyList()
             resultsFor = ""
             isSearching = false
@@ -138,7 +147,7 @@ fun SearchScreen(
     }
 
     val noMatches = stringResource(if (isSearchFailed) Res.string.search_needs_sign_in else Res.string.search_no_matches, trimmed)
-    val emptyHint = stringResource(Res.string.search_empty)
+    val emptyHint = if (community != null) stringResource(Res.string.search_posts_empty, community) else stringResource(Res.string.search_empty)
     val items = buildList {
         if (trimmed.isEmpty()) {
             if (recents.isEmpty()) {
@@ -148,6 +157,8 @@ fun SearchScreen(
                 recents.forEach { add(SearchItem.RecentQuery(it)) }
                 add(SearchItem.ClearRecent)
             }
+        } else if (community != null) {
+            add(SearchItem.SearchPosts(community, trimmed))
         } else {
             // a name typed in full can be opened before (or without) reddit suggesting it
             val exact = results.any { it.name.equals(trimmed, ignoreCase = true) }
@@ -163,28 +174,35 @@ fun SearchScreen(
 
     /** open [item]; false when it doesn't open a feed (a recent search, Clear recent searches) */
     fun openItem(item: SearchItem): Boolean {
-        val name = when (item) {
-            is SearchItem.Community -> item.sub.name
-            is SearchItem.GoTo -> item.name
+        val feed = when (item) {
+            is SearchItem.Community -> Feed.subreddit(item.sub.name)
+            is SearchItem.GoTo -> Feed.subreddit(item.name)
+            is SearchItem.SearchPosts -> Feed.subreddit(item.community).copy(query = item.query)
             is SearchItem.RecentQuery -> {
+                // a community's search runs it again; finding a community types it in for its matches
+                if (community != null) return openItem(SearchItem.SearchPosts(community, item.text))
                 query = item.text
                 return false
             }
             SearchItem.ClearRecent -> {
                 recents = emptyList()
-                saveRecents(recents)
+                saveRecents(recentsPref, recents)
                 return false
             }
             else -> return false
         }
-        log.d("openItem: $name, from: $trimmed")
-        if (trimmed.isNotEmpty()) {
-            recents = (listOf(trimmed) + recents.filterNot { it.equals(trimmed, ignoreCase = true) }).take(MAX_RECENT)
-            saveRecents(recents)
+        val searched = if (item is SearchItem.SearchPosts) item.query else trimmed
+        log.d("openItem: ${feed.path}, from: $searched")
+        if (searched.isNotEmpty()) {
+            recents = (listOf(searched) + recents.filterNot { it.equals(searched, ignoreCase = true) }).take(MAX_RECENT)
+            saveRecents(recentsPref, recents)
         }
-        onOpen(Feed.subreddit(name))
+        onOpen(feed)
         return true
     }
+
+    val title = if (community != null) stringResource(Res.string.feed_search_community, community) else stringResource(Res.string.search)
+    val hint = stringResource(if (community != null) Res.string.search_posts_hint else Res.string.search_communities_hint)
 
     // the list is reddit's answer for what's typed (not a moment-old one, or still on its way)
     val resultsReady = trimmed.isNotEmpty() && !isSearching && resultsFor == trimmed
@@ -210,6 +228,8 @@ fun SearchScreen(
     ) {
         if (isTv) {
             TvSearch(
+                title = title,
+                hint = hint,
                 query = query,
                 onQueryChange = { query = it },
                 isSearching = isSearching,
@@ -220,6 +240,8 @@ fun SearchScreen(
             )
         } else {
             PhoneSearch(
+                title = title,
+                hint = hint,
                 query = query,
                 onQueryChange = { query = it },
                 isSearching = isSearching,
@@ -235,6 +257,8 @@ fun SearchScreen(
 /** TV: the keyboard and what's typed on the left, the list on the right */
 @Composable
 private fun TvSearch(
+    title: String,
+    hint: String,
     query: String,
     onQueryChange: (String) -> Unit,
     isSearching: Boolean,
@@ -288,11 +312,11 @@ private fun TvSearch(
 
     Row(modifier = Modifier.fillMaxSize().then(hardwareKeys).padding(start = 48.dp, end = 48.dp, top = 22.dp, bottom = 16.dp)) {
         Column(Modifier.width(300.dp)) {
-            Text(stringResource(Res.string.search), fontSize = type.header, fontWeight = FontWeight.Bold, color = Colors.Text)
+            Text(title, fontSize = type.header, fontWeight = FontWeight.Bold, color = Colors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(14.dp))
             QueryBox(query = query, isSearching = isSearching, isFocused = false) {
                 if (query.isEmpty()) {
-                    Text(stringResource(Res.string.search_communities_hint), color = Colors.TextDim, fontSize = type.sidebarItem, maxLines = 1)
+                    Text(hint, color = Colors.TextDim, fontSize = type.sidebarItem, maxLines = 1)
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(query, color = Colors.Text, fontSize = type.sidebarItem, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -378,6 +402,8 @@ private fun TvSearch(
 /** phone + desktop: a text field over the list, with the system keyboard */
 @Composable
 private fun PhoneSearch(
+    title: String,
+    hint: String,
     query: String,
     onQueryChange: (String) -> Unit,
     isSearching: Boolean,
@@ -393,12 +419,12 @@ private fun PhoneSearch(
     val interaction = remember { MutableInteractionSource() }
     val isFocused by interaction.collectIsFocusedAsState()
     // the field keeps its own cursor; a recent search picked from the list puts it at the end
-    var field by remember { mutableStateOf(TextFieldValue(query)) }
+    var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
     if (field.text != query) field = TextFieldValue(query, TextRange(query.length))
 
     // Search / Enter opens the top match
     fun openFirst() {
-        items.firstOrNull { it is SearchItem.GoTo || it is SearchItem.Community }?.let { onItem(it) }
+        items.firstOrNull { it is SearchItem.GoTo || it is SearchItem.Community || it is SearchItem.SearchPosts }?.let { onItem(it) }
     }
 
     LaunchedEffect(Unit) {
@@ -411,7 +437,7 @@ private fun PhoneSearch(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = onBack) { Text("←", fontSize = type.header, color = Colors.Text) }
-        Text(stringResource(Res.string.search), fontSize = type.header, fontWeight = FontWeight.Bold, color = Colors.Text)
+        Text(title, fontSize = type.header, fontWeight = FontWeight.Bold, color = Colors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         BasicTextField(
@@ -450,7 +476,7 @@ private fun PhoneSearch(
             decorationBox = { inner ->
                 QueryBox(query = query, isSearching = isSearching, isFocused = isFocused) {
                     if (query.isEmpty()) {
-                        Text(stringResource(Res.string.search_communities_hint), color = Colors.TextDim, fontSize = type.sidebarItem, maxLines = 1)
+                        Text(hint, color = Colors.TextDim, fontSize = type.sidebarItem, maxLines = 1)
                     }
                     inner()
                 }
@@ -584,6 +610,13 @@ private fun SearchList(
                     modifier = rowMod,
                 )
 
+                is SearchItem.SearchPosts -> SearchRow(
+                    label = stringResource(Res.string.search_posts_for, item.community, item.query),
+                    icon = Res.drawable.search,
+                    onClick = { onItem(item) },
+                    modifier = rowMod,
+                )
+
                 is SearchItem.RecentQuery -> SearchRow(
                     label = item.text,
                     icon = Res.drawable.icon_clock,
@@ -607,6 +640,7 @@ private fun SearchList(
 private fun itemKey(index: Int, item: SearchItem): Any = when (item) {
     is SearchItem.Community -> "sub:${item.sub.name.lowercase()}"
     is SearchItem.GoTo -> "goto"
+    is SearchItem.SearchPosts -> "posts"
     is SearchItem.RecentQuery -> "recent:${item.text.lowercase()}"
     SearchItem.ClearRecent -> "clear"
     is SearchItem.Header -> "header:${item.text.key}"
@@ -681,8 +715,8 @@ private fun SearchRow(
     }
 }
 
-private fun loadRecents(): List<String> = JsonUtils.stringToList(SettingsManager.getString(AppPref.RECENT_SEARCHES))
+private fun loadRecents(pref: AppPref): List<String> = JsonUtils.stringToList(SettingsManager.getString(pref))
 
-private fun saveRecents(recents: List<String>) {
-    SettingsManager.setString(AppPref.RECENT_SEARCHES, if (recents.isEmpty()) null else JsonUtils.toJson(recents))
+private fun saveRecents(pref: AppPref, recents: List<String>) {
+    SettingsManager.setString(pref, if (recents.isEmpty()) null else JsonUtils.toJson(recents))
 }

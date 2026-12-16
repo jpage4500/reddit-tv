@@ -27,8 +27,13 @@ object RedditFormat {
         }
     }
 
-    /** [text] on one line, for a preview: line breaks and runs of spaces become one space */
-    fun oneLine(text: String): String = text.replace(WHITESPACE, " ").trim()
+    /**
+     * [text] — reddit markdown — on one line, for a preview: the markdown taken out, and line breaks
+     * and runs of spaces made one space. only the start of a long text, which is all a preview shows
+     */
+    fun oneLine(text: String): String = RedditMarkdown.plainText(text.take(PREVIEW_CHARS)).replace(WHITESPACE, " ").trim()
+
+    private const val PREVIEW_CHARS = 1500
 
     private val WHITESPACE = Regex("\\s+")
 

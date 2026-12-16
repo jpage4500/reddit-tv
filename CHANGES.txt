@@ -112,3 +112,23 @@ Post: comment threads draw lines like reddit, one per open branch
 11/12
 Android TV: focusing a video tile no longer jumps focus to the filter button
 Android TV: BACK opening the menu now moves focus into it, not left on the grid
+11/14
+Desktop: release builds skip the signed macOS DMG for now (notarizing fails)
+11/17
+Feed: coming back to the app after 15+ minutes loads the feed again
+Feed: picking the feed that's already showing in the menu reloads it
+Phone: pull down at the top of the feed to refresh it
+11/29
+Feed: back after 15+ min, new posts go on top with a card to scroll up
+Post: a link to a reddit post or community opens in the app, not the browser
+Android: reddit links can be opened with, or shared to, the app
+Post: text and comments show markdown: bold, lists, headings, quotes, tables
+Feed: a text post's preview no longer shows markdown like ** and *
+Feed: a community's header has a search icon to search its posts
+Feed: sort, text size and Leave moved into the header's ⋮ menu
+Post: Join/Leave and text size moved into a ⋮ menu in the header
+12/16
+Post: no longer crashes on a tap just as the comments finish loading
+Logs: reddit's routine 403s and cancelled loads no longer show as errors
+Feed: no connection now shows the error at once, not after a long wait
+Feed: no longer checks for new posts when the phone only wakes behind its lock

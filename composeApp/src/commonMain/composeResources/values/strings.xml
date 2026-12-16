@@ -75,6 +75,7 @@
     <string name="feed_popular">Popular</string>
     <string name="feed_all">All</string>
     <string name="feed_load_failed">Couldn't load %1$s</string>
+    <string name="feed_refresh_failed">Couldn't refresh the feed</string>
     <string name="your_communities">Your communities</string>
     <string name="popular_communities">Popular communities</string>
     <string name="menu_hint">◀  Menu</string>
@@ -84,6 +85,14 @@
     <!-- community feed header -->
     <string name="feed_join">Join</string>
     <string name="feed_leave">Leave</string>
+    <string name="feed_more">More</string>
+    <string name="feed_sort">Sort: %1$s</string>
+    <string name="feed_search_failed">Couldn't search r/%1$s</string>
+    <string name="feed_search_needs_sign_in">Sign in to search r/%1$s</string>
+    <string name="feed_search_community">Search r/%1$s</string>
+    <string name="feed_search_label">“%1$s” in %2$s</string>
+    <string name="text_smaller">Smaller text</string>
+    <string name="text_larger">Larger text</string>
     <!-- post options (long press) -->
     <string name="post_open">Open post</string>
     <string name="post_view_community">Go to r/%1$s</string>
@@ -95,6 +104,7 @@
     <string name="leave_message">Its posts will stop showing on your home feed, and it comes off your communities in the menu.</string>
     <string name="leave">Leave</string>
     <string name="post_join_failed">Couldn't join r/%1$s</string>
+    <string name="link_open_failed">Couldn't open that reddit link</string>
     <string name="post_leave_failed">Couldn't leave r/%1$s</string>
     <string name="post_sign_in_to_join">Sign in to join r/%1$s</string>
     <!-- search -->
@@ -110,6 +120,9 @@
     <string name="key_space">space</string>
     <string name="key_delete">delete</string>
     <string name="key_clear">clear</string>
+    <string name="search_posts_for">Search r/%1$s for “%2$s”</string>
+    <string name="search_posts_empty">Type what to look for in r/%1$s</string>
+    <string name="search_posts_hint">Search posts</string>
     <string name="search_members">%1$s members</string>
     <string name="back">Back</string>
     <string name="sort_hot">Hot</string>
@@ -124,6 +137,10 @@
     <string name="badge_nsfw">NSFW</string>
     <string name="badge_spoiler">SPOILER</string>
     <string name="badge_gif">GIF</string>
+    <plurals name="feed_new_posts">
+        <item quantity="one">↑  %1$d new post</item>
+        <item quantity="other">↑  %1$d new posts</item>
+    </plurals>
     <plurals name="comments_count">
         <item quantity="one">%1$s comment</item>
         <item quantity="other">%1$s comments</item>

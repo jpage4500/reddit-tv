@@ -139,10 +139,13 @@ data class RedditUser(
 
 /**
  * where a feed comes from: home ("" path), a subreddit ("/r/space"), popular, all, or a user.
- * [path] is what's saved in [AppPref.LAST_FEED]
+ * [path] is what's saved in [AppPref.LAST_FEED]. with a [query] it's that community's posts matching
+ * it (a search of r/space), never saved
  */
-data class Feed(val path: String) {
+data class Feed(val path: String, val query: String? = null) {
     val isHome: Boolean get() = path.isEmpty()
+
+    val isSearch: Boolean get() = query != null
 
     /** label for the header: "r/space"; empty for home, whose label is a string resource (feedLabel) */
     val label: String

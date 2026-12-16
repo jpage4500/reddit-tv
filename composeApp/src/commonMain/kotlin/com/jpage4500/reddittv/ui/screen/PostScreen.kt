@@ -43,11 +43,10 @@ import com.jpage4500.reddittv.data.Comment
 import com.jpage4500.reddittv.data.Post
 import com.jpage4500.reddittv.data.PostMedia
 import com.jpage4500.reddittv.manager.RedditClient
+import com.jpage4500.reddittv.manager.openLink
 import com.jpage4500.reddittv.ui.components.*
 import com.jpage4500.reddittv.ui.theme.Colors
 import com.jpage4500.reddittv.ui.theme.LocalRedditType
-import com.jpage4500.reddittv.ui.theme.changeTextSize
-import com.jpage4500.reddittv.util.PlatformUtils
 import com.jpage4500.reddittv.util.Utils
 import com.jpage4500.reddittv.util.RedditFormat
 import com.jpage4500.reddittv.util.SettingsManager
@@ -77,13 +76,16 @@ fun PostScreen(
     onPostChanged: (Post) -> Unit,
     onBack: () -> Unit,
     join: JoinState?,
+    // the comments, when [initial] was just loaded with them (a reddit link): not asked for again
+    preloaded: List<Comment>? = null,
 ) {
     val type = LocalRedditType.current
     val scope = rememberCoroutineScope()
     var post by remember(initial.id) { mutableStateOf(initial) }
-    var comments by remember(initial.id) { mutableStateOf<List<Comment>?>(null) }
+    // the comments and their thread lines in one state: the list builds its rows when it's measured,
+    // which can come before a recomposition, and must never see new comments with the old lines
+    var thread by remember(initial.id) { mutableStateOf(preloaded?.let(::CommentThread)) }
     var error by remember(initial.id) { mutableStateOf<String?>(null) }
-    val guides = remember(comments) { comments?.let(::commentGuides).orEmpty() }
     var galleryIndex by remember(initial.id) { mutableStateOf(0) }
     var isImageFullScreen by remember(initial.id) { mutableStateOf(false) }
     val galleryCount = (post.media as? PostMedia.Gallery)?.images?.size ?: 0
@@ -92,14 +94,16 @@ fun PostScreen(
     val mediaFocus = remember { FocusRequester() }
     val actionsFocus = remember { FocusRequester() }
     val readingFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
 
     BackPress(onBack)
 
     LaunchedEffect(initial.id) {
+        if (preloaded != null) return@LaunchedEffect
         RedditClient.getPost(initial.permalink)
             .onSuccess {
                 post = it.post
-                comments = it.comments
+                thread = CommentThread(it.comments)
             }
             .onFailure { error = it.message ?: getString(Res.string.comments_load_failed) }
     }
@@ -148,6 +152,12 @@ fun PostScreen(
         scroller.stop()
         runCatching { actionsFocus.requestFocus() }
     }
+    // the header's ⋮, from the top of the post
+    fun focusMore() {
+        scroller.stop()
+        runCatching { moreFocus.requestFocus() }
+        scope.launch { listState.animateScrollToItem(0) }
+    }
     fun scrollPage(down: Boolean) {
         runCatching { readingFocus.requestFocus() }
         val info = listState.layoutInfo
@@ -158,12 +168,14 @@ fun PostScreen(
     fun moveDown() {
         if (!isBelowActions && isFullyVisible("actions")) focusActions() else scrollPage(down = true)
     }
-    // UP while reading: stop on the action row, then on the media once its top shows
+    // UP while reading: stop on the action row, then on the media once its top shows — or with no
+    // media, on the header's ⋮ at the top
     fun moveUp() {
         when {
             isBelowActions && isFullyVisible("actions") -> focusActions()
             !isBelowActions && hasMedia && isTopVisible("media") -> focusMedia()
             !isBelowActions && hasMedia && !listState.canScrollBackward -> focusMedia()
+            !isBelowActions && !hasMedia && !listState.canScrollBackward -> focusMore()
             else -> scrollPage(down = false)
         }
     }
@@ -189,7 +201,7 @@ fun PostScreen(
         when (post.media) {
             is PostMedia.Video -> videoControl.togglePlay()
             is PostMedia.Image, is PostMedia.Gallery -> isImageFullScreen = true
-            is PostMedia.Link -> PlatformUtils.openUrl(post.url)
+            is PostMedia.Link -> openLink(post.url)
             PostMedia.None -> {}
         }
     }
@@ -233,7 +245,14 @@ fun PostScreen(
             verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 6.dp),
         ) {
             item(key = "header") {
-                PostHeader(post, join, Modifier.padding(horizontal = edgePad))
+                PostHeader(
+                    post = post,
+                    join = join,
+                    moreFocus = moreFocus,
+                    // DOWN from the ⋮ goes back into the post
+                    onDown = { runCatching { firstFocus.requestFocus() } },
+                    modifier = Modifier.padding(horizontal = edgePad),
+                )
             }
 
             if (hasMedia) {
@@ -257,9 +276,10 @@ fun PostScreen(
                                         moveDown()
                                         return@onPreviewKeyEvent true
                                     }
-                                    // the title above it
+                                    // the title above it, then the header's ⋮
                                     Key.DirectionUp -> {
-                                        scope.launch { listState.animateScrollToItem(0) }
+                                        if (listState.canScrollBackward) scope.launch { listState.animateScrollToItem(0) }
+                                        else focusMore()
                                         return@onPreviewKeyEvent true
                                     }
                                     else -> {}
@@ -330,9 +350,7 @@ fun PostScreen(
                 ) {
                     ActionChip(if (post.score == Post.UNKNOWN_COUNT) "▲" else "▲ " + RedditFormat.count(post.score), selected = post.likes == true, modifier = Modifier.focusRequester(actionsFocus)) { vote(up = true) }
                     ActionChip("▼", selected = post.likes == false) { vote(up = false) }
-                    ActionChip("A−") { changeTextSize(bigger = false) }
-                    ActionChip("A+") { changeTextSize(bigger = true) }
-                    if (post.media is PostMedia.Link) ActionChip(stringResource(Res.string.open_link)) { PlatformUtils.openUrl(post.url) }
+                    if (post.media is PostMedia.Link) ActionChip(stringResource(Res.string.open_link)) { openLink(post.url) }
                     Spacer(Modifier.weight(1f))
                     if (post.numComments != Post.UNKNOWN_COUNT) {
                         Text(
@@ -349,7 +367,7 @@ fun PostScreen(
                 Box(Modifier.padding(horizontal = edgePad, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Colors.Divider))
             }
 
-            val list = comments
+            val list = thread
             when {
                 list == null && error == null -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -360,10 +378,10 @@ fun PostScreen(
                     Text(error ?: "", color = Colors.TextDim, fontSize = type.postBody, modifier = Modifier.padding(horizontal = edgePad))
                 }
                 else -> {
-                    itemsIndexed(list, key = { _, it -> commentKey(it) }) { index, comment ->
+                    itemsIndexed(list.comments, key = { _, it -> commentKey(it) }) { index, comment ->
                         // the vertical inset goes inside the row so its thread lines meet the next one's
                         Box(Modifier.padding(horizontal = blockInsetH)) {
-                            CommentRow(comment, guides[index], padV = blockInsetV, modifier = Modifier.padding(horizontal = blockPad))
+                            CommentRow(comment, list.guides[index], padV = blockInsetV, modifier = Modifier.padding(horizontal = blockPad))
                         }
                     }
                 }
@@ -611,11 +629,12 @@ private fun lerp(start: Float, stop: Float, fraction: Float) = start + (stop - s
 
 /**
  * the top of a post: the subreddit's first letter in a circle, "r/sub · u/author · age · flair"
- * and the community's Join button on one line, then the whole title below at full width
+ * and a ⋮ menu (Join / Leave, the text size) on one line, then the whole title below at full width
  */
 @Composable
-private fun PostHeader(post: Post, join: JoinState?, modifier: Modifier) {
+private fun PostHeader(post: Post, join: JoinState?, moreFocus: FocusRequester, onDown: () -> Unit, modifier: Modifier) {
     val type = LocalRedditType.current
+    var isMoreOpen by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -641,7 +660,21 @@ private fun PostHeader(post: Post, join: JoinState?, modifier: Modifier) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (join != null) JoinButton(join)
+            Box {
+                MoreButton(
+                    onClick = { isMoreOpen = true },
+                    modifier = Modifier.focusRequester(moreFocus).onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                            onDown()
+                            true
+                        } else false
+                    },
+                )
+                MoreMenu(isMoreOpen, onDismiss = { isMoreOpen = false }) { first ->
+                    TextSizeMenuItems(first)
+                    if (join != null) JoinMenuItem(join, post.subreddit, onDismiss = { isMoreOpen = false })
+                }
+            }
         }
         // the whole title, full width so it lines up with the post's text below
         Text(
@@ -660,6 +693,11 @@ private fun PostHeader(post: Post, join: JoinState?, modifier: Modifier) {
  * and [hasReplies] starts this comment's own line under its author
  */
 private class CommentGuide(val depth: Int, val continues: BooleanArray, val hasReplies: Boolean)
+
+/** a post's flattened comments with the [CommentGuide] for each, so the two always match */
+private class CommentThread(val comments: List<Comment>) {
+    val guides = commentGuides(comments)
+}
 
 /** the [CommentGuide] for each comment in the flattened list, worked out from the end backwards */
 private fun commentGuides(list: List<Comment>): List<CommentGuide> {

@@ -61,7 +61,7 @@ fun PostCard(
         when (val media = post.media) {
             PostMedia.None -> if (post.selfText.isNotBlank()) {
                 Text(
-                    text = RedditFormat.oneLine(post.selfText),
+                    text = remember(post.selfText) { RedditFormat.oneLine(post.selfText) },
                     fontSize = type.tileMeta,
                     lineHeight = type.tileMeta * 1.3f,
                     color = Colors.TextDim,

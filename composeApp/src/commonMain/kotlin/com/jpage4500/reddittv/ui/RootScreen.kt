@@ -11,7 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jpage4500.reddittv.data.*
 import com.jpage4500.reddittv.manager.AppEvents
+import com.jpage4500.reddittv.manager.AppLifecycle
 import com.jpage4500.reddittv.manager.RedditClient
+import com.jpage4500.reddittv.manager.RedditLink
 import com.jpage4500.reddittv.ui.components.JoinState
 import com.jpage4500.reddittv.ui.components.SidebarContent
 import com.jpage4500.reddittv.ui.components.arrowKeyFocus
@@ -26,6 +28,10 @@ import com.jpage4500.reddittv.util.Utils
 import com.jpage4500.reddittv.util.ToastManager
 import com.jpage4500.reddittv.util.SettingsManager
 import com.jpage4500.reddittv.util.WebSession
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.*
 import reddittv.composeapp.generated.resources.*
@@ -53,6 +59,12 @@ fun RootScreen(isTv: Boolean) {
 
 // narrower than this, a landscape window still gets the phone's list
 private val WIDE_MIN_WIDTH = 600.dp
+
+// how long the app has to stay in front before the feed checks for new posts
+private const val FOREGROUND_SETTLE_MS = 2_000L
+
+/** a post on the post screen's back stack; [comments] when it came with them (a reddit link) */
+private data class OpenedPost(val post: Post, val comments: List<Comment>? = null)
 
 /**
  * [isTv] is a real TV (a remote, no touch); [wide] is the TV's layout, which a landscape phone or
@@ -107,8 +119,19 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
     val gridState = key(feed, sort, sessionVersion) { rememberLazyGridState() }
     val listState = key(feed, sort, sessionVersion) { rememberLazyListState() }
     val focusIndex = key(feed, sort, sessionVersion) { remember { mutableStateOf(0) } }
-    var openPost by remember { mutableStateOf<Post?>(null) }
+    // the posts open, the one showing last: a reddit link in a post opens on top of it
+    var postStack by remember { mutableStateOf(emptyList<OpenedPost>()) }
+    // a reddit link is being read before it opens
+    var isLinkLoading by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    // a community's search: [searchIn] while the search screen is up for it, [searchFeed] for its
+    // results — a feed of their own over the community's, which keeps its place underneath
+    var searchIn by remember { mutableStateOf<String?>(null) }
+    var searchFeed by remember { mutableStateOf<Feed?>(null) }
+    val searchState = key(searchFeed, sessionVersion) { searchFeed?.let { rememberFeedState(it, FeedSort.HOT) } }
+    val searchGridState = key(searchFeed, sessionVersion) { rememberLazyGridState() }
+    val searchListState = key(searchFeed, sessionVersion) { rememberLazyListState() }
+    val searchFocusIndex = key(searchFeed, sessionVersion) { remember { mutableStateOf(0) } }
     // the post whose options are open (long press on a tile or card)
     var optionsPost by remember { mutableStateOf<Post?>(null) }
     // the community a join/leave is on its way to reddit for
@@ -117,9 +140,91 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
     var confirmLeave by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    // a refresh replaced the feed's posts: back to the top. done here rather than in the feed
+    // screen, which isn't there while a post is open
+    LaunchedEffect(feedState) {
+        snapshotFlow { feedState.refreshCount }.drop(1).collect {
+            focusIndex.value = 0
+            gridState.requestScrollToItem(0)
+            listState.requestScrollToItem(0)
+        }
+    }
+    LaunchedEffect(searchState) {
+        val state = searchState ?: return@LaunchedEffect
+        snapshotFlow { state.refreshCount }.drop(1).collect {
+            searchFocusIndex.value = 0
+            searchGridState.requestScrollToItem(0)
+            searchListState.requestScrollToItem(0)
+        }
+    }
+    // back in the app after a while: new posts go in above the ones showing, which stay where they
+    // are (a "new posts" card goes up to them) — with a post or search open too, so they're there
+    // coming back to the feed
+    LaunchedEffect(feedState) {
+        AppEvents.foreground.collectLatest {
+            // a phone waking with the app on top behind the lock screen is in front for a moment,
+            // with Android still blocking its network: check once it has stayed in front
+            delay(FOREGROUND_SETTLE_MS)
+            if (AppLifecycle.isInForeground) feedState.checkForNew()
+        }
+    }
+    // ... which moves the post that has focus down by as many
+    LaunchedEffect(feedState) {
+        var last = 0
+        snapshotFlow { feedState.newCount }.collect { count ->
+            if (count > last) focusIndex.value += count - last
+            last = count
+        }
+    }
+
     fun openFeed(newFeed: Feed) {
+        // out of a community's search, back to (or on from) the community
+        searchIn = null
+        searchFeed = null
+        // picking the feed that's already showing loads it again
+        if (newFeed == feed) {
+            feedState.refresh()
+            return
+        }
         feed = newFeed
         SettingsManager.setString(AppPref.LAST_FEED, newFeed.path)
+    }
+
+    // a post from the feed: the only one open
+    fun openPost(p: Post) {
+        postStack = listOf(OpenedPost(p))
+    }
+
+    // a reddit post or community link (a tap in a post, or one shared to / opened with the app)
+    suspend fun openRedditLink(url: String) {
+        val link = RedditLink.parse(url)
+        if (link == null) {
+            log.w("openRedditLink: not a link the app opens: $url")
+            ToastManager.showToast(Res.string.link_open_failed, success = false)
+            return
+        }
+        isLinkLoading = true
+        when (val resolved = RedditClient.resolveLink(link).getOrNull()) {
+            is RedditLink.Community -> {
+                postStack = emptyList()
+                showSearch = false
+                searchIn = null
+                searchFeed = null
+                if (resolved.feed != feed) openFeed(resolved.feed)
+            }
+            is RedditLink.Post -> RedditClient.getPost(resolved.permalink)
+                .onSuccess { postStack = postStack + OpenedPost(it.post, it.comments) }
+                .onFailure { ToastManager.showToast(Res.string.link_open_failed, success = false) }
+            else -> ToastManager.showToast(Res.string.link_open_failed, success = false)
+        }
+        isLinkLoading = false
+    }
+
+    LaunchedEffect(Unit) {
+        AppEvents.openLink.filterNotNull().collect { url ->
+            AppEvents.openLink.value = null
+            openRedditLink(url)
+        }
     }
 
     // join or leave [name], then reload the menu's communities so it shows there (or doesn't).
@@ -191,16 +296,24 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
         )
     }
 
-    val post = openPost
-    if (post != null) {
-        PostScreen(
-            initial = post,
-            isTv = isTv,
-            wide = wide,
-            onPostChanged = { feedState.updatePost(it) },
-            onBack = { openPost = null },
-            join = if (user == null) null else joinState(post.subreddit),
-        )
+    val opened = postStack.lastOrNull()
+    if (opened != null) {
+        val post = opened.post
+        // keyed on the stack's depth too: the same post linked from itself is a new screen
+        key(postStack.size) {
+            PostScreen(
+                initial = post,
+                isTv = isTv,
+                wide = wide,
+                onPostChanged = {
+                    feedState.updatePost(it)
+                    searchState?.updatePost(it)
+                },
+                onBack = { postStack = postStack.dropLast(1) },
+                join = if (user == null) null else joinState(post.subreddit),
+                preloaded = opened.comments,
+            )
+        }
     } else if (showSearch) {
         SearchScreen(
             isTv = isTv,
@@ -210,34 +323,62 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             },
             onBack = { showSearch = false },
         )
-    } else if (wide) {
-        TvFeedScreen(
+    } else if (searchIn != null) {
+        val community = searchIn ?: ""
+        SearchScreen(
             isTv = isTv,
-            state = feedState,
-            gridState = gridState,
-            focusIndex = focusIndex,
-            sidebar = sidebar,
-            onOpen = { i, p ->
-                // a mouse click doesn't move the focus: remember the post to come back to
-                focusIndex.value = i
-                openPost = p
+            community = community,
+            // searching again from the results starts from what they're for
+            initialQuery = searchFeed?.query ?: "",
+            onOpen = {
+                searchIn = null
+                searchFeed = it
             },
-            onLongPress = { optionsPost = it },
-            join = join,
+            onBack = { searchIn = null },
         )
     } else {
-        PhoneFeedScreen(
-            state = feedState,
-            listState = listState,
-            focusIndex = focusIndex,
-            sidebar = sidebar,
-            onOpen = { i, p ->
-                focusIndex.value = i
-                openPost = p
-            },
-            onLongPress = { optionsPost = it },
-            join = join,
-        )
+        // a community's search results, or the feed
+        val shownState = searchState ?: feedState
+        val shownFocusIndex = if (searchState != null) searchFocusIndex else focusIndex
+        val community = feed.subredditName
+        val onSearch = community?.let { { searchIn = it } }
+        val onBack = if (searchState != null) ({ searchFeed = null }) else null
+        // keyed on the state: the results and the feed are screens of their own (focus, header)
+        key(shownState) {
+            if (wide) {
+                TvFeedScreen(
+                    isTv = isTv,
+                    state = shownState,
+                    gridState = if (searchState != null) searchGridState else gridState,
+                    focusIndex = shownFocusIndex,
+                    sidebar = sidebar,
+                    onOpen = { i, p ->
+                        // a mouse click doesn't move the focus: remember the post to come back to
+                        shownFocusIndex.value = i
+                        openPost(p)
+                    },
+                    onLongPress = { optionsPost = it },
+                    join = join,
+                    onSearch = onSearch,
+                    onBack = onBack,
+                )
+            } else {
+                PhoneFeedScreen(
+                    state = shownState,
+                    listState = if (searchState != null) searchListState else listState,
+                    focusIndex = shownFocusIndex,
+                    sidebar = sidebar,
+                    onOpen = { i, p ->
+                        shownFocusIndex.value = i
+                        openPost(p)
+                    },
+                    onLongPress = { optionsPost = it },
+                    join = join,
+                    onSearch = onSearch,
+                    onBack = onBack,
+                )
+            }
+        }
     }
 
     optionsPost?.let { p ->
@@ -249,7 +390,7 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             isSignedIn = user != null,
             showCommunity = !feed.path.equals(community.path, ignoreCase = true),
             waitForOkRelease = isTv,
-            onOpen = { openPost = p },
+            onOpen = { openPost(p) },
             onCommunity = { openFeed(community) },
             onJoin = { join -> setJoined(p.subreddit, join) },
             onDismiss = { optionsPost = null },
@@ -264,6 +405,12 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
             onDismiss = { confirmLeave = null },
             onConfirm = { setJoined(name, join = false, confirmed = true) },
         )
+    }
+
+    if (isLinkLoading) {
+        Box(Modifier.fillMaxSize().background(Colors.Scrim), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Colors.Accent)
+        }
     }
 
     if (showSettings) {

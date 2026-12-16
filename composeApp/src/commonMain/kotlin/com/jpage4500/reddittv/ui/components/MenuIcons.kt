@@ -42,6 +42,20 @@ object MenuIcons {
         outline("account", "M15.5,8A3.5,3.5 0 1,1 8.5,8A3.5,3.5 0 1,1 15.5,8zM5,20c0,-3.9 3.1,-6 7,-6s7,2.1 7,6")
     }
 
+    /** three lines, shortening down: Sort */
+    val Sort: ImageVector by lazy { outline("sort", "M4,7h16M4,12h11M4,17h6") }
+
+    /** three dots, one over the other: a header's overflow menu */
+    val More: ImageVector by lazy {
+        filled("more", "M14,5A2,2 0 1,1 10,5A2,2 0 1,1 14,5zM14,12A2,2 0 1,1 10,12A2,2 0 1,1 14,12zM14,19A2,2 0 1,1 10,19A2,2 0 1,1 14,19z")
+    }
+
+    // a 24x24 icon drawn as a solid shape; Icon's tint sets its color
+    private fun filled(name: String, pathData: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+            .addPath(pathData = addPathNodes(pathData), fill = SolidColor(Color.Black))
+            .build()
+
     // a 24x24 icon drawn as a line; Icon's tint sets its color
     private fun outline(name: String, pathData: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
