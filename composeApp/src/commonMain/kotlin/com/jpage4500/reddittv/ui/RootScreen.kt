@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jpage4500.reddittv.data.*
 import com.jpage4500.reddittv.manager.AppEvents
+import com.jpage4500.reddittv.manager.AppLifecycle
 import com.jpage4500.reddittv.manager.RedditClient
 import com.jpage4500.reddittv.manager.RedditLink
 import com.jpage4500.reddittv.ui.components.JoinState
@@ -27,6 +28,8 @@ import com.jpage4500.reddittv.util.Utils
 import com.jpage4500.reddittv.util.ToastManager
 import com.jpage4500.reddittv.util.SettingsManager
 import com.jpage4500.reddittv.util.WebSession
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -56,6 +59,9 @@ fun RootScreen(isTv: Boolean) {
 
 // narrower than this, a landscape window still gets the phone's list
 private val WIDE_MIN_WIDTH = 600.dp
+
+// how long the app has to stay in front before the feed checks for new posts
+private const val FOREGROUND_SETTLE_MS = 2_000L
 
 /** a post on the post screen's back stack; [comments] when it came with them (a reddit link) */
 private data class OpenedPost(val post: Post, val comments: List<Comment>? = null)
@@ -155,7 +161,12 @@ private fun RootContent(isTv: Boolean, wide: Boolean) {
     // are (a "new posts" card goes up to them) — with a post or search open too, so they're there
     // coming back to the feed
     LaunchedEffect(feedState) {
-        AppEvents.foreground.collect { feedState.checkForNew() }
+        AppEvents.foreground.collectLatest {
+            // a phone waking with the app on top behind the lock screen is in front for a moment,
+            // with Android still blocking its network: check once it has stayed in front
+            delay(FOREGROUND_SETTLE_MS)
+            if (AppLifecycle.isInForeground) feedState.checkForNew()
+        }
     }
     // ... which moves the post that has focus down by as many
     LaunchedEffect(feedState) {

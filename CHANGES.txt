@@ -127,3 +127,8 @@ Feed: a text post's preview no longer shows markdown like ** and *
 Feed: a community's header has a search icon to search its posts
 Feed: sort, text size and Leave moved into the header's ⋮ menu
 Post: Join/Leave and text size moved into a ⋮ menu in the header
+12/16
+Post: no longer crashes on a tap just as the comments finish loading
+Logs: reddit's routine 403s and cancelled loads no longer show as errors
+Feed: no connection now shows the error at once, not after a long wait
+Feed: no longer checks for new posts when the phone only wakes behind its lock

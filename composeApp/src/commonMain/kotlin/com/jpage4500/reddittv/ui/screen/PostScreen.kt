@@ -82,9 +82,10 @@ fun PostScreen(
     val type = LocalRedditType.current
     val scope = rememberCoroutineScope()
     var post by remember(initial.id) { mutableStateOf(initial) }
-    var comments by remember(initial.id) { mutableStateOf(preloaded) }
+    // the comments and their thread lines in one state: the list builds its rows when it's measured,
+    // which can come before a recomposition, and must never see new comments with the old lines
+    var thread by remember(initial.id) { mutableStateOf(preloaded?.let(::CommentThread)) }
     var error by remember(initial.id) { mutableStateOf<String?>(null) }
-    val guides = remember(comments) { comments?.let(::commentGuides).orEmpty() }
     var galleryIndex by remember(initial.id) { mutableStateOf(0) }
     var isImageFullScreen by remember(initial.id) { mutableStateOf(false) }
     val galleryCount = (post.media as? PostMedia.Gallery)?.images?.size ?: 0
@@ -102,7 +103,7 @@ fun PostScreen(
         RedditClient.getPost(initial.permalink)
             .onSuccess {
                 post = it.post
-                comments = it.comments
+                thread = CommentThread(it.comments)
             }
             .onFailure { error = it.message ?: getString(Res.string.comments_load_failed) }
     }
@@ -366,7 +367,7 @@ fun PostScreen(
                 Box(Modifier.padding(horizontal = edgePad, vertical = 4.dp).fillMaxWidth().height(1.dp).background(Colors.Divider))
             }
 
-            val list = comments
+            val list = thread
             when {
                 list == null && error == null -> item(key = "loading") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -377,10 +378,10 @@ fun PostScreen(
                     Text(error ?: "", color = Colors.TextDim, fontSize = type.postBody, modifier = Modifier.padding(horizontal = edgePad))
                 }
                 else -> {
-                    itemsIndexed(list, key = { _, it -> commentKey(it) }) { index, comment ->
+                    itemsIndexed(list.comments, key = { _, it -> commentKey(it) }) { index, comment ->
                         // the vertical inset goes inside the row so its thread lines meet the next one's
                         Box(Modifier.padding(horizontal = blockInsetH)) {
-                            CommentRow(comment, guides[index], padV = blockInsetV, modifier = Modifier.padding(horizontal = blockPad))
+                            CommentRow(comment, list.guides[index], padV = blockInsetV, modifier = Modifier.padding(horizontal = blockPad))
                         }
                     }
                 }
@@ -692,6 +693,11 @@ private fun PostHeader(post: Post, join: JoinState?, moreFocus: FocusRequester, 
  * and [hasReplies] starts this comment's own line under its author
  */
 private class CommentGuide(val depth: Int, val continues: BooleanArray, val hasReplies: Boolean)
+
+/** a post's flattened comments with the [CommentGuide] for each, so the two always match */
+private class CommentThread(val comments: List<Comment>) {
+    val guides = commentGuides(comments)
+}
 
 /** the [CommentGuide] for each comment in the flattened list, worked out from the end backwards */
 private fun commentGuides(list: List<Comment>): List<CommentGuide> {

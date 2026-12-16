@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.IOException
 
 private val log = LoggerConfig.createLogger("RedditClient")
 
@@ -92,12 +93,12 @@ object RedditClient {
         try {
             RedditParser.parseListing(get("$BASE$jsonPath$query"))
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
+            if (e is CancellationException || isUnreachable(e)) throw e
             // a search has no RSS (reddit answers "Not Found"): old reddit's results page, signed
             // in, is all there is
             if (feed.isSearch) {
                 if (!isSignedIn || !RedditScraper.isSupported) throw e
-                log.w("getFeed: ${feed.path}: search: ${e.message}, scraping")
+                logFallback("getFeed: ${feed.path}: search: ${e.message}, scraping", e)
                 val scraped = RedditScraper.search("$path/$query") ?: throw e
                 if (scraped.isEmpty()) throw e
                 val listing = RedditParser.parseListing(scraped)
@@ -105,7 +106,7 @@ object RedditClient {
                 return@runCatching listing.copy(posts = withMedia(listing.posts))
             }
             if (isSignedIn && RedditScraper.isSupported) {
-                log.w("getFeed: ${feed.path}: ${e.message}, scraping")
+                logFallback("getFeed: ${feed.path}: ${e.message}, scraping", e)
                 RedditScraper.listing("$path/$query")?.takeIf { it.isNotEmpty() }?.let { scraped ->
                     val listing = RedditParser.parseListing(scraped)
                     log.d("getFeed: scraped ${mediaSummary(listing.posts)}")
@@ -114,12 +115,12 @@ object RedditClient {
             }
             // signed out, old reddit (the scrape) only shows its login page; signed in, reddit turns
             // some sorts away (/new.json: 403) where the desktop can't scrape. RSS still answers both
-            log.w("getFeed: ${feed.path}: ${e.message}, reading RSS")
+            logFallback("getFeed: ${feed.path}: ${e.message}, reading RSS", e)
             val listing = RedditRss.parseListing(getRss("$BASE${path.trimEnd('/')}/.rss$query"), PAGE_SIZE)
             // signed in, /api/info.json fills in the scores, comment counts and media RSS lacks
             if (isSignedIn) listing.copy(posts = withMedia(listing.posts)) else listing
         }
-    }.onFailure { log.e("getFeed: ${feed.path}: ${it.message}") }
+    }.logError { "getFeed: ${feed.path}: ${it.message}" }
 
     /** a post with its comments */
     suspend fun getPost(permalink: String): Result<PostDetail> = runCatching {
@@ -127,17 +128,17 @@ object RedditClient {
         try {
             RedditParser.parsePostDetail(get("$BASE$path.json?raw_json=1&limit=$COMMENT_LIMIT"))
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
+            if (e is CancellationException || isUnreachable(e)) throw e
             if (!isSignedIn) {
-                log.w("getPost: $permalink: ${e.message}, reading RSS")
+                logFallback("getPost: $permalink: ${e.message}, reading RSS", e)
                 return@runCatching RedditRss.parsePostDetail(getRss("$BASE$path/.rss?limit=$COMMENT_LIMIT")) ?: error("no post in feed")
             }
             if (!RedditScraper.isSupported) throw e
-            log.w("getPost: $permalink: ${e.message}, scraping")
+            logFallback("getPost: $permalink: ${e.message}, scraping", e)
             val scraped = RedditScraper.post(path, COMMENT_LIMIT) ?: throw e
             RedditParser.parsePostDetail(scraped)?.let { it.copy(post = withMedia(listOf(it.post)).first()) }
         } ?: error("no post in response")
-    }.onFailure { log.e("getPost: $permalink: ${it.message}") }
+    }.logError { "getPost: $permalink: ${it.message}" }
 
     /**
      * [link] with a share link swapped for where it goes: reddit redirects "/r/x/s/<code>" to the
@@ -148,7 +149,7 @@ object RedditClient {
         val finalUrl = httpClient.prepareGet(link.url) { sessionHeaders(link.url) }.execute { it.call.request.url.toString() }
         log.d("resolveLink: ${link.url} → $finalUrl")
         RedditLink.parse(finalUrl)?.takeIf { it !is RedditLink.Share } ?: error("not a post: $finalUrl")
-    }.onFailure { log.e("resolveLink: $link: ${it.message}") }
+    }.logError { "resolveLink: $link: ${it.message}" }
 
     /** what kinds of media [posts] have, for the log: {Video=3, Image=12, …} */
     private fun mediaSummary(posts: List<Post>): Map<String?, Int> =
@@ -165,7 +166,7 @@ object RedditClient {
             RedditParser.parseListing(get("$BASE/api/info.json?raw_json=1&id=$ids")).posts.associateBy { it.fullName }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            log.w("withMedia: ${e.message}")
+            logFallback("withMedia: ${e.message}", e)
             return posts
         }
         log.d("withMedia: ${full.size} of ${posts.size}")
@@ -187,12 +188,12 @@ object RedditClient {
             }
         } catch (e: Exception) {
             if (e is CancellationException || isSignedIn) throw e
-            log.w("getSubreddits: ${e.message}, using the defaults")
+            logFallback("getSubreddits: ${e.message}, using the defaults", e)
             return@runCatching DEFAULT_SUBREDDITS.map { Subreddit(it, "", null, 0) }
         }
         // the sidebar keys its rows by name: a repeat would crash it
         all.distinctBy { it.name.lowercase() }.sortedBy { it.name.lowercase() }
-    }.onFailure { log.e("getSubreddits: ${it.message}") }
+    }.logError { "getSubreddits: ${it.message}" }
 
     /**
      * communities matching [query] as it's typed: reddit's own search-box suggestions, or its
@@ -210,7 +211,7 @@ object RedditClient {
             RedditParser.parseSubreddits(get("$BASE/subreddits/search.json?raw_json=1&limit=10&include_over_18=$includeNsfw&q=$q")).first
         }
         subs.distinctBy { it.name.lowercase() }
-    }.onFailure { if (it !is CancellationException) log.e("searchSubreddits: ${it.message}") }
+    }.logError { "searchSubreddits: ${it.message}" }
 
     /** read who's signed in (and the modhash for votes). null user when signed out */
     suspend fun refreshUser(): RedditUser? {
@@ -219,7 +220,9 @@ object RedditClient {
             return null
         }
         val user = runCatching { RedditParser.parseMe(get("$BASE/api/me.json")) }
-            .onFailure { log.e("refreshUser: ${it.message}") }
+            // cancelled, the user stays as they were rather than being cleared
+            .onFailure { if (it is CancellationException) throw it }
+            .logError { "refreshUser: ${it.message}" }
             .getOrNull()
         log.d("refreshUser: ${user?.name}")
         _user.value = user
@@ -241,7 +244,7 @@ object RedditClient {
         if (byName.isSuccess) return byName
         // turned away by name: try the community's id ("t5_…"), as reddit's own page sends it
         val fullName = runCatching { RedditParser.parseSubredditFullName(get("$BASE/r/$name/about.json")) }
-            .onFailure { log.e("subscribe: about $name: ${it.message}") }
+            .logError { "subscribe: about $name: ${it.message}" }
             .getOrNull() ?: return byName
         log.d("subscribe: $name by name failed, retrying as $fullName")
         return post("/api/subscribe", action, "sr" to fullName, *extra)
@@ -254,7 +257,7 @@ object RedditClient {
 
     private suspend fun get(url: String): String {
         val response = httpClient.get(url) { sessionHeaders(url) }
-        if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+        if (!response.status.isSuccess()) throw HttpStatusException(response.status.value)
         return response.bodyAsText()
     }
 
@@ -277,7 +280,7 @@ object RedditClient {
             response = ask()
         }
         lastRssMs = DateUtils.nowMs()
-        if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+        if (!response.status.isSuccess()) throw HttpStatusException(response.status.value)
         response.bodyAsText()
     }
 
@@ -294,8 +297,23 @@ object RedditClient {
             sessionHeaders(url)
             header("X-Modhash", modHash)
         }
-        if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
-    }.onFailure { log.e("post: $path: ${it.message}") }
+        if (!response.status.isSuccess()) throw HttpStatusException(response.status.value)
+    }.logError { "post: $path: ${it.message}" }
+
+    /** a failure, as an error: a cancellation isn't one (the screen that asked has gone) */
+    private inline fun <T> Result<T>.logError(message: (Throwable) -> String): Result<T> =
+        onFailure { if (it !is CancellationException) log.e(message(it)) }
+
+    /**
+     * reddit couldn't be reached at all (no connection, or Android blocking the app's network): the
+     * scrape and RSS can't reach it either, and the scrape would only wait out its timeout first
+     */
+    private fun isUnreachable(e: Exception): Boolean = e is IOException
+
+    /** trying another way to read reddit: after its usual 403 refusal that's routine, not a warning */
+    private fun logFallback(message: String, e: Exception) {
+        if ((e as? HttpStatusException)?.status == HttpStatusCode.Forbidden.value) log.d(message) else log.w(message)
+    }
 
     private fun HttpRequestBuilder.sessionHeaders(url: String) {
         header(HttpHeaders.UserAgent, WebSession.userAgent ?: FALLBACK_USER_AGENT)
@@ -303,3 +321,6 @@ object RedditClient {
         WebSession.cookies(url)?.let { header(HttpHeaders.Cookie, it) }
     }
 }
+
+/** reddit answered, but not with a success */
+private class HttpStatusException(val status: Int) : Exception("HTTP $status")

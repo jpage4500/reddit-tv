@@ -120,6 +120,9 @@ object HttpLog {
         } else if (isExpectedRefusal(response)) {
             // too chatty
             //log.v { "$tag $method REFUSED ${response.status.value}: ${ms}ms $url" }
+        } else if (response.status == HttpStatusCode.Forbidden) {
+            // reddit turns some requests away and the caller reads it another way: routine
+            log.d("$tag $method HTTP_ERROR ${response.status.value}: ${ms}ms $url$reqBody$respPart")
         } else {
             log.w("$tag $method HTTP_ERROR ${response.status.value}: ${ms}ms $url$reqBody$respPart")
         }

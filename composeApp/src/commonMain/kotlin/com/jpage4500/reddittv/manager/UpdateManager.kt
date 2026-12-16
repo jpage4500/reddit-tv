@@ -106,7 +106,8 @@ object UpdateManager {
         if (!isUpdateCheckNeeded()) return
         scope.launch {
             delay(FOREGROUND_CHECK_DELAY_MS)
-            checkForUpdatesIfDue()
+            // gone again (a phone waking behind the lock screen): Android blocks the request
+            if (AppLifecycle.isInForeground) checkForUpdatesIfDue()
         }
     }
 
