@@ -132,3 +132,5 @@ Post: no longer crashes on a tap just as the comments finish loading
 Logs: reddit's routine 403s and cancelled loads no longer show as errors
 Feed: no connection now shows the error at once, not after a long wait
 Feed: no longer checks for new posts when the phone only wakes behind its lock
+12/18
+Desktop: release builds no longer restore conflicting Gradle caches
